@@ -3,7 +3,9 @@
     <div class="page-heading row items-start justify-between">
       <div>
         <h1>Публикации</h1>
-        <p class="muted q-mb-none" v-if="loaded">Всего материалов: {{ publications.length }}</p>
+        <p class="muted q-mb-none" role="status">
+          {{ listStatus }}
+        </p>
       </div>
       <q-btn
         unelevated
@@ -11,37 +13,32 @@
         color="primary"
         icon="add"
         label="Добавить публикацию"
-        :disable="!loaded || saving"
+        :disable="!ready || loading || saving"
         @click="openEditor()"
       />
     </div>
-    <LoadState
-      v-if="loading || error || !loaded"
-      :loading="loading"
-      :error="error"
-      @retry="reload"
-    />
+    <LoadState v-if="error" class="q-mb-md" :error="error" @retry="reload" />
     <q-table
-      v-else
       v-model:pagination="pagination"
-      :rows="filteredPublications"
+      :rows="rows"
+      :filter="search"
+      binary-state-sort
+      @request="requestPage"
       :columns="columns"
       row-key="id"
       flat
       class="surface publication-table"
       :grid="$q.screen.lt.md"
       :rows-per-page-options="[10, 20, 50]"
-      :loading="saving && !editorOpen"
-      loading-label="Выполняется запрос…"
-      :no-data-label="
-        publications.length
-          ? 'Публикации не найдены. Измените запрос.'
-          : 'Публикаций пока нет. Добавьте первую.'
-      "
+      :loading="loading || (saving && !editorOpen)"
+      loading-label="Загрузка публикаций…"
+      :no-data-label="emptyLabel"
+      :no-results-label="emptyLabel"
     >
       <template #top>
         <q-input
           v-model="search"
+          :debounce="300"
           outlined
           dense
           clearable
@@ -52,7 +49,8 @@
         </q-input>
         <div v-if="$q.screen.lt.md" class="row items-center no-wrap mobile-sort">
           <q-select
-            v-model="pagination.sortBy"
+            :model-value="pagination.sortBy"
+            @update:model-value="changeSort"
             :options="sortOptions"
             outlined
             dense
@@ -67,17 +65,14 @@
             color="primary"
             :icon="pagination.descending ? 'arrow_downward' : 'arrow_upward'"
             :aria-label="pagination.descending ? 'По убыванию' : 'По возрастанию'"
-            @click="pagination.descending = !pagination.descending"
+            @click="
+              requestPage({
+                pagination: { ...pagination, descending: !pagination.descending, page: 1 },
+                filter: search,
+              })
+            "
           />
         </div>
-      </template>
-      <template #loading>
-        <q-inner-loading
-          :showing="saving && !editorOpen"
-          color="primary"
-          label="Выполняется запрос…"
-          role="status"
-        />
       </template>
       <template #body-cell-title="cell">
         <q-td :props="cell"
@@ -95,7 +90,7 @@
         <q-td :props="cell"
           ><PublicationActions
             :publication="cell.row"
-            :disabled="saving"
+            :disabled="saving || loading"
             @edit="openEditor"
             @remove="confirmDelete"
         /></q-td>
@@ -122,7 +117,7 @@
             <q-card-actions align="right"
               ><PublicationActions
                 :publication="cell.row"
-                :disabled="saving"
+                :disabled="saving || loading"
                 @edit="openEditor"
                 @remove="confirmDelete"
             /></q-card-actions>
@@ -130,12 +125,12 @@
         </div>
       </template>
     </q-table>
-    <PublicationDialog v-model="editorOpen" :publication="editingPublication" />
+    <PublicationDialog v-model="editorOpen" :publication="editingPublication" @saved="reload" />
   </q-page>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { date, useQuasar } from 'quasar'
 import { usePublicationsStore } from '../stores/publications.js'
@@ -147,10 +142,35 @@ import PublicationDialog from '../components/PublicationDialog.vue'
 
 const $q = useQuasar()
 const store = usePublicationsStore()
-const { publications, authorNames, loading, error, loaded, saving } = storeToRefs(store)
+const { authorNames, saving } = storeToRefs(store)
+const rows = ref([])
+const loading = ref(false)
+const ready = ref(false)
+const error = ref('')
+let controller
 const { editorOpen, editingPublication, openEditor } = usePublicationEditor()
 const search = ref('')
-const pagination = ref({ sortBy: 'title', descending: false, page: 1, rowsPerPage: 10 })
+const emptyLabel = computed(() =>
+  error.value
+    ? 'Список недоступен.'
+    : search.value?.trim()
+      ? 'Публикации не найдены. Измените запрос.'
+      : 'Публикаций пока нет. Добавьте первую.',
+)
+const pagination = ref({
+  sortBy: 'title',
+  descending: false,
+  page: 1,
+  rowsPerPage: 10,
+  rowsNumber: 0,
+})
+const listStatus = computed(() => {
+  if (loading.value) return 'Загрузка публикаций…'
+  if (saving.value && !editorOpen.value) return 'Выполняется запрос…'
+  if (error.value) return 'Список недоступен.'
+  const label = search.value?.trim() ? 'Найдено материалов:' : 'Всего материалов:'
+  return label + ' ' + pagination.value.rowsNumber
+})
 const formatDate = (value) => (value ? date.formatDate(value, 'DD.MM.YYYY') : '—')
 const columns = [
   {
@@ -192,16 +212,44 @@ const columns = [
 const sortOptions = columns
   .filter((column) => column.sortable)
   .map(({ label, name }) => ({ label, value: name }))
-const filteredPublications = computed(() => {
-  const query = (search.value || '').trim().toLocaleLowerCase('ru')
-  return publications.value.filter((item) => item.title.toLocaleLowerCase('ru').includes(query))
-})
-watch(search, () => {
-  pagination.value.page = 1
-})
-function reload() {
-  store.load().catch(() => {})
+
+async function requestPage({ pagination: requested, filter = search.value }) {
+  controller?.abort()
+  const current = new AbortController()
+  controller = current
+  loading.value = true
+  error.value = ''
+  pagination.value = { ...requested, rowsNumber: pagination.value.rowsNumber }
+  try {
+    let result = await store.loadPage(requested, filter, current.signal)
+    if (current.signal.aborted) return
+    const lastPage = Math.max(1, Math.ceil(result.total / requested.rowsPerPage))
+    if (requested.page > lastPage) {
+      requested = { ...requested, page: lastPage }
+      result = await store.loadPage(requested, filter, current.signal)
+    }
+    if (current.signal.aborted) return
+    rows.value = result.rows
+    pagination.value = { ...requested, rowsNumber: result.total }
+    ready.value = true
+  } catch {
+    if (current.signal.aborted) return
+    error.value = 'Не удалось загрузить публикации. Проверьте подключение и повторите попытку.'
+    rows.value = []
+  } finally {
+    if (!current.signal.aborted) loading.value = false
+  }
 }
+
+function reload() {
+  return requestPage({ pagination: pagination.value, filter: search.value })
+}
+
+function changeSort(sortBy) {
+  requestPage({ pagination: { ...pagination.value, sortBy, page: 1 }, filter: search.value })
+}
+
+onBeforeUnmount(() => controller?.abort())
 reload()
 
 function confirmDelete(publication) {
@@ -214,6 +262,7 @@ function confirmDelete(publication) {
     try {
       await store.removePublication(publication.id)
       $q.notify({ type: 'positive', message: 'Публикация удалена.' })
+      await reload()
     } catch {
       $q.notify({ type: 'negative', message: 'Не удалось удалить публикацию. Повторите попытку.' })
     }
