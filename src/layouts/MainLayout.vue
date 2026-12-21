@@ -1,81 +1,92 @@
 <template>
   <q-layout view="lHh Lpr lFf">
-    <q-header elevated>
+    <q-header bordered class="editor-header">
+      <a href="#main-content" class="skip-link" @click.prevent="mainContent?.focus()"
+        >Перейти к содержимому</a
+      >
       <q-toolbar>
-        <q-btn flat dense round icon="menu" aria-label="Menu" @click="toggleLeftDrawer" />
-
-        <q-toolbar-title> Quasar App </q-toolbar-title>
-
-        <div>Quasar v{{ $q.version }}</div>
+        <q-btn
+          v-if="auth.authenticated"
+          flat
+          round
+          icon="menu"
+          aria-label="Меню навигации"
+          aria-controls="navigation"
+          :aria-expanded="drawerOpen"
+          @click="drawerOpen = !drawerOpen"
+        />
+        <q-toolbar-title class="brand">
+          <q-icon name="edit_note" size="30px" color="primary" />
+          Редакция
+        </q-toolbar-title>
+        <q-btn
+          v-if="auth.authenticated"
+          flat
+          no-caps
+          color="primary"
+          icon="logout"
+          label="Выйти"
+          @click="logout"
+        />
       </q-toolbar>
     </q-header>
-
-    <q-drawer v-model="leftDrawerOpen" show-if-above bordered>
-      <q-list>
-        <q-item-label header> Essential Links </q-item-label>
-
-        <EssentialLink v-for="link in linksList" :key="link.label" v-bind="link" />
-      </q-list>
+    <q-drawer
+      v-if="auth.authenticated"
+      v-model="drawerOpen"
+      show-if-above
+      bordered
+      :width="224"
+      :breakpoint="1100"
+    >
+      <nav id="navigation" aria-label="Основная навигация" class="q-pa-sm">
+        <q-list>
+          <q-item
+            v-for="link in links"
+            :key="link.name"
+            :to="{ name: link.name }"
+            exact
+            active-class="nav-active"
+            class="nav-link"
+            :class="{ 'nav-active': link.name === 'publications' && route.name === 'publication' }"
+          >
+            <q-item-section avatar><q-icon :name="link.icon" /></q-item-section>
+            <q-item-section>{{ link.label }}</q-item-section>
+          </q-item>
+        </q-list>
+      </nav>
     </q-drawer>
-
     <q-page-container>
-      <router-view />
+      <main id="main-content" ref="mainContent" tabindex="-1">
+        <router-view />
+      </main>
     </q-page-container>
   </q-layout>
 </template>
 
 <script setup>
-import { ref } from 'vue'
-import EssentialLink from '@/components/EssentialLink.vue'
+import { ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useAuthStore } from '../stores/auth.js'
 
-const linksList = [
-  {
-    label: 'Docs',
-    caption: 'quasar.dev',
-    icon: 'school',
-    link: 'https://quasar.dev',
-  },
-  {
-    label: 'GitHub',
-    caption: 'github.com/quasarframework',
-    icon: 'code',
-    link: 'https://github.com/quasarframework',
-  },
-  {
-    label: 'Discord Chat Channel',
-    caption: 'chat.quasar.dev',
-    icon: 'chat',
-    link: 'https://chat.quasar.dev',
-  },
-  {
-    label: 'Forum',
-    caption: 'forum.quasar.dev',
-    icon: 'record_voice_over',
-    link: 'https://forum.quasar.dev',
-  },
-  {
-    label: 'Twitter',
-    caption: '@quasarframework',
-    icon: 'rss_feed',
-    link: 'https://twitter.quasar.dev',
-  },
-  {
-    label: 'Facebook',
-    caption: '@QuasarFramework',
-    icon: 'public',
-    link: 'https://facebook.quasar.dev',
-  },
-  {
-    label: 'Quasar Awesome',
-    caption: 'Community Quasar projects',
-    icon: 'favorite',
-    link: 'https://awesome.quasar.dev',
-  },
+const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
+const drawerOpen = ref(false)
+const mainContent = ref(null)
+const links = [
+  { name: 'home', label: 'Главная', icon: 'space_dashboard' },
+  { name: 'publications', label: 'Публикации', icon: 'article' },
 ]
 
-const leftDrawerOpen = ref(false)
-
-function toggleLeftDrawer() {
-  leftDrawerOpen.value = !leftDrawerOpen.value
+function logout() {
+  auth.logout()
+  drawerOpen.value = false
+  router.replace({ name: 'login' })
 }
+
+watch(
+  () => route.fullPath,
+  () => mainContent.value?.focus(),
+  { flush: 'post' },
+)
 </script>

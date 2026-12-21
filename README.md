@@ -1,38 +1,34 @@
-# Quasar App (quasar-jsonplaceholder)
+# Редакция
 
-## Install the dependencies
+Учебное приложение управления публикациями на Vue 3, Quasar, Pinia, Vue Router и Axios.
 
-```bash
-pnpm install
-# or: yarn/npm/bun install
-```
+## Запуск
 
-### Start the app in development mode (HMR, error reporting, etc.)
+Требуется Node.js 24 (или совместимая версия из `package.json`).
 
 ```bash
-quasar dev
+npm ci
+npm run dev
 ```
 
-### Format & Lint the files
+Откройте адрес из вывода Quasar. Учебный вход — **editor / 12345**.
 
 ```bash
-pnpm run lint
-# or: yarn/npm/bun run lint
+npm run lint
+npm run build
 ```
 
-...or just check formatting & linting:
+Готовая SPA-сборка находится в `dist/spa`. Для предпросмотра выполните `npx vite preview --outDir dist/spa`.
 
-```bash
-pnpm run lint:check
-# or: yarn/npm/bun run lint:check
-```
+## Архитектура
 
-### Build the app for production
+- `src/layouts` и `src/pages` — общая навигация, главная со статистикой, список и карточка публикации, вход и страница ошибки.
+- `src/components` — общая форма, статусы, действия таблицы, статистические карточки и состояния загрузки.
+- `src/composables/usePublicationEditor.js` — переиспользуемое управление диалогом создания и редактирования.
+- `src/stores` — Pinia Setup Stores авторизации и публикаций, вычисляемая статистика, согласованные изменения данных в рамках сеанса.
+- `src/services` — Axios-клиент, запросы к `/posts`, `/posts/:id` и `/users`.
+- `src/router` — именованные ленивые маршруты, защита через `meta.requiresAuth`, возврат на исходную страницу после входа.
 
-```bash
-quasar build
-```
+## Особенности API
 
-### Customize the configuration
-
-See [Configuring quasar.config.js](https://v2.quasar.dev/quasar-cli-vite/quasar-config-file).
+[JSONPlaceholder](https://jsonplaceholder.typicode.com/guide/) содержит вымышленные материалы и авторов. Категории, статусы, даты и время чтения генерируются детерминированно по ID. Заголовки, имена авторов и содержимое берутся из API. Запросы POST, PATCH и DELETE выполняются в действительности, но сервер имитирует сохранение изменений. Новые записи получают уникальные локальные ID; их дальнейшее редактирование и удаление выполняются в Pinia, поскольку записи отсутствуют на сервере. После перезагрузки восстанавливаются исходные данные API. В localStorage сохраняется только флаг учебной авторизации.
